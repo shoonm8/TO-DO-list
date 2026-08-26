@@ -1,11 +1,11 @@
 /* ================================================================
-   DRIFT — Personal To-Do List frontend
-   Uses backend API endpoints for persistence.
-   ================================================================ */
+  DRIFT — Personal To-Do List frontend
+  Uses localStorage for persistence (Vercel-friendly)
+  ================================================================ */
 (function(){
   'use strict';
 
-  const API_BASE = '/api/tasks';
+  const TASKS_KEY = 'drift_tasks_v1';
   const THEME_KEY = 'drift_theme_v1';
   const STREAK_KEY = 'drift_streak_v1';
   const POMODORO_KEY = 'drift_pomodoro_v1';
@@ -230,64 +230,22 @@
     }, 2800);
   }
 
-  async function apiRequest(url, options = {}){
-    try {
-      const res = await fetch(url, options);
-      if (!res.ok) {
-        const payload = await res.json().catch(() => null);
-        throw new Error(payload?.error || `Request failed with ${res.status}`);
-      }
-      return await res.json().catch(() => null);
-    } catch (error) {
-      showToast(error.message || 'Network error. Please try again.', 'error');
-      throw error;
-    }
+  function readLocalTasks(){
+    try { const raw = localStorage.getItem(TASKS_KEY); return raw ? JSON.parse(raw) : []; } catch (e) { return []; }
   }
-
-  async function fetchTasks(){
-    tasks = await apiRequest(API_BASE) || [];
+  function writeLocalTasks(list){
+    try { localStorage.setItem(TASKS_KEY, JSON.stringify(list)); } catch (e) { console.error(e); }
   }
-
+  async function fetchTasks(){ tasks = readLocalTasks() || []; }
   async function createTask(payload){
-    return await apiRequest(API_BASE, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload)
-    });
+    const now = new Date().toISOString();
+    const task = { id: payload.id || makeId(), title: payload.title || 'Untitled task', description: payload.description || '', category: payload.category || 'Other', dueDate: payload.dueDate || null, priority: payload.priority || 'medium', completed: Boolean(payload.completed), createdAt: payload.createdAt || now, order: typeof payload.order === 'number' ? payload.order : Date.now(), completedAt: payload.completed ? (payload.completedAt || now) : null };
+    tasks.unshift(task); writeLocalTasks(tasks); return task;
   }
-
-  async function updateTask(id, payload){
-    return await apiRequest(`${API_BASE}/${id}`, {
-      method: 'PUT',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload)
-    });
-  }
-
-  async function deleteTaskReq(id){
-    const res = await fetch(`${API_BASE}/${id}`, { method:'DELETE' });
-    if (!res.ok) {
-      const payload = await res.json().catch(() => null);
-      throw new Error(payload?.error || `Delete failed with ${res.status}`);
-    }
-  }
-
-  async function bulkDelete(completedOnly){
-    const url = completedOnly ? `${API_BASE}?completed=true` : API_BASE;
-    const res = await fetch(url, { method:'DELETE' });
-    if (!res.ok) {
-      const payload = await res.json().catch(() => null);
-      throw new Error(payload?.error || `Delete failed with ${res.status}`);
-    }
-  }
-
-  async function importTasksPayload(items){
-    return await apiRequest(`${API_BASE}/import`, {
-      method:'POST',
-      headers:{'Content-Type': 'application/json'},
-      body: JSON.stringify(items)
-    });
-  }
+  async function updateTask(id, payload){ const idx = tasks.findIndex(t => t.id === id); if(idx === -1) throw new Error('Task not found'); tasks[idx] = { ...tasks[idx], ...payload }; writeLocalTasks(tasks); return tasks[idx]; }
+  async function deleteTaskReq(id){ const before = tasks.length; tasks = tasks.filter(t => t.id !== id); if(tasks.length !== before) writeLocalTasks(tasks); }
+  async function bulkDelete(completedOnly){ tasks = completedOnly ? tasks.filter(t => !t.completed) : []; writeLocalTasks(tasks); }
+  async function importTasksPayload(items){ const created = []; for(const it of items){ created.push(await createTask({ id: it.id, title: it.title, description: it.description, category: it.category, dueDate: it.dueDate, priority: it.priority, completed: it.completed, createdAt: it.createdAt, order: it.order })); } return created; }
 
   function setPriority(p){
     $$('.priority-opt').forEach(el => el.classList.toggle('selected', el.dataset.p === p));
