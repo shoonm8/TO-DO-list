@@ -5,7 +5,7 @@
 (function(){
   'use strict';
 
-  const API_BASE = '/api/tasks';
+  const TASKS_KEY = 'drift_tasks_v1';
   const THEME_KEY = 'drift_theme_v1';
   const STREAK_KEY = 'drift_streak_v1';
   const POMODORO_KEY = 'drift_pomodoro_v1';
@@ -230,60 +230,72 @@
     }, 2800);
   }
 
-  async function apiRequest(url, options = {}){
+  function readLocalTasks(){
     try {
-      const res = await fetch(url, options);
-      if (!res.ok) {
-        const payload = await res.json().catch(() => null);
-        throw new Error(payload?.error || `Request failed with ${res.status}`);
-      }
-      return await res.json().catch(() => null);
-    } catch (error) {
-      showToast(error.message || 'Network error. Please try again.', 'error');
-      throw error;
+      const raw = localStorage.getItem(TASKS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function writeLocalTasks(list){
+    try {
+      localStorage.setItem(TASKS_KEY, JSON.stringify(list));
+    } catch (err) {
+      console.error('Failed to write tasks to localStorage', err);
     }
   }
 
   async function fetchTasks(){
-    tasks = await apiRequest(API_BASE) || [];
+    tasks = readLocalTasks() || [];
   }
 
   async function createTask(payload){
-    return await apiRequest(API_BASE, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload)
-    });
+    const now = new Date().toISOString();
+    const task = {
+      id: payload.id || makeId(),
+      title: payload.title || 'Untitled task',
+      description: payload.description || '',
+      category: payload.category || 'Other',
+      dueDate: payload.dueDate || null,
+      priority: payload.priority || 'medium',
+      completed: Boolean(payload.completed),
+      createdAt: payload.createdAt || now,
+      order: typeof payload.order === 'number' ? payload.order : Date.now(),
+      completedAt: payload.completed ? (payload.completedAt || now) : null
+    };
+    tasks.unshift(task);
+    writeLocalTasks(tasks);
+    return task;
   }
 
   async function updateTask(id, payload){
-    return await apiRequest(`${API_BASE}/${id}`, {
-      method: 'PUT',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload)
-    });
+    const idx = tasks.findIndex(t => t.id === id);
+    if (idx === -1) throw new Error('Task not found');
+    tasks[idx] = { ...tasks[idx], ...payload };
+    writeLocalTasks(tasks);
+    return tasks[idx];
   }
 
   async function patchTask(id, payload){
-    return await apiRequest(`${API_BASE}/${id}`, {
-      method: 'PATCH',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload)
-    });
+    return await updateTask(id, payload);
   }
 
   async function deleteTask(id){
-    await apiRequest(`${API_BASE}/${id}`, { method: 'DELETE' });
+    const before = tasks.length;
+    tasks = tasks.filter(t => t.id !== id);
+    if (tasks.length !== before) writeLocalTasks(tasks);
   }
 
   async function clearCompletedTasks(){
-    await apiRequest(`${API_BASE}?completed=true`, { method: 'DELETE' });
+    tasks = tasks.filter(t => !t.completed);
+    writeLocalTasks(tasks);
   }
 
   async function deleteAllTasks(){
-    for (const task of [...tasks]) {
-      await deleteTask(task.id);
-    }
+    tasks = [];
+    writeLocalTasks(tasks);
   }
 
   function sortTasks(list){
@@ -647,14 +659,25 @@
         const text = await file.text();
         const parsed = JSON.parse(text);
         if (!Array.isArray(parsed)) throw new Error('Import file must contain an array of tasks.');
-        const response = await apiRequest('/api/tasks/import', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(parsed)
-        });
-        tasks = await fetchTasks();
+        const created = [];
+        for (const item of parsed) {
+          const payload = {
+            id: item.id,
+            title: item.title || 'Untitled task',
+            description: item.description || '',
+            category: item.category || 'Other',
+            dueDate: item.dueDate || null,
+            priority: item.priority || 'medium',
+            completed: Boolean(item.completed),
+            createdAt: item.createdAt,
+            order: typeof item.order === 'number' ? item.order : Date.now(),
+            completedAt: item.completed ? item.completedAt : null
+          };
+          const t = await createTask(payload);
+          created.push(t);
+        }
         renderTasks();
-        showToast(`${response.length} tasks imported.`, 'success');
+        showToast(`${created.length} tasks imported.`, 'success');
       } catch (error) {
         showToast(error.message || 'Import failed.', 'error');
       } finally {
